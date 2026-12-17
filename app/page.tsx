@@ -113,15 +113,18 @@ function Composer({ user, onPublish }: { user: WallUser; onPublish: () => Promis
       const clean = validatePostBody(body, !!image)
       if (image) {
         const token = await getAuthToken()
-        const form = new FormData()
-        form.append('image', image)
-        form.append('body', clean)
-        form.append('authorName', safeDisplayName(user.name))
-        const response = await fetch('/api/images', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form })
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}))
-          throw new Error(result.error || 'Could not upload image. Please retry.')
-        }
+        const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+        const preparedResponse = await fetch('/api/images', { method: 'POST', headers, body: JSON.stringify({ action: 'prepare' }) })
+        const prepared = await preparedResponse.json().catch(() => ({}))
+        if (!preparedResponse.ok) throw new Error(prepared.error || 'Could not prepare image upload.')
+        const upload = new FormData()
+        for (const [key, value] of Object.entries(prepared.fields as Record<string, string>)) upload.append(key, value)
+        upload.append('file', image)
+        const uploaded = await fetch(prepared.url, { method: 'POST', body: upload })
+        if (!uploaded.ok) throw new Error('Image storage rejected this file. Choose an image up to 4 MB and retry.')
+        const publishedResponse = await fetch('/api/images', { method: 'POST', headers, body: JSON.stringify({ action: 'publish', id: prepared.id, body: clean, authorName: safeDisplayName(user.name) }) })
+        const published = await publishedResponse.json().catch(() => ({}))
+        if (!publishedResponse.ok) throw new Error(published.error || 'Could not publish image post.')
       } else {
         const { error: insertError } = await backend().from('posts').insert({ body: clean, author_name: safeDisplayName(user.name) })
         if (insertError) throw insertError

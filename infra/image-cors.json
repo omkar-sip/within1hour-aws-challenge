@@ -1,0 +1,7 @@
+{
+  "CORSRules": [{
+    "AllowedOrigins": ["https://preview-azh7--techfest-swag-wall-p5adb6.amplify.app", "http://localhost:3000"],
+    "AllowedMethods": ["POST"],
+    "AllowedHeaders": ["content-type"]
+  }]
+}

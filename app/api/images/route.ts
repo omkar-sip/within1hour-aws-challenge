@@ -1,4 +1,6 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js'
+import { createHash, randomUUID } from 'node:crypto'
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post'
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { safeDisplayName, validatePostBody } from '@/lib/posts'
 
@@ -22,7 +24,58 @@ function context(request: Request) {
   const region = process.env.BUCKET_REGION
   if (!token) return { error: Response.json({ error: 'Sign in first.' }, { status: 401 }) }
   if (!url || !key || !bucket || !region) return { error: Response.json({ error: 'Image storage is unavailable.' }, { status: 503 }) }
-  return { client: createClient(url, key, { webTokenProvider: () => token }), s3: new S3Client({ region }), bucket }
+  return { client: createClient(url, key, { webTokenProvider: () => token }), s3: new S3Client({ region }), bucket, token }
+}
+
+async function directUpload(request: Request, auth: Extract<ReturnType<typeof context>, { token: string }>) {
+  const { client, s3, bucket, token } = auth
+  const payload = await request.json().catch(() => null)
+  if (!payload || !['prepare', 'publish'].includes(payload.action)) {
+    return Response.json({ error: 'Invalid upload request.' }, { status: 400 })
+  }
+  // This read requires the authenticated database role and verifies the bearer before signing.
+  const access = await client.from('posts').select('id').limit(0)
+  if (access.error) return Response.json({ error: 'Could not verify your session. Sign in again.' }, { status: 401 })
+  const prefix = 'pending/' + createHash('sha256').update(token).digest('hex') + '/'
+  if (payload.action === 'prepare') {
+    const id = randomUUID()
+    const form = await createPresignedPost(s3, {
+      Bucket: bucket, Key: prefix + id, Expires: 300,
+      Conditions: [['content-length-range', 1, MAX_IMAGE_BYTES]],
+    })
+    return Response.json({ ...form, id }, { headers: { 'Cache-Control': 'no-store' } })
+  }
+  if (typeof payload.id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(payload.id)) {
+    return Response.json({ error: 'Invalid upload ID.' }, { status: 400 })
+  }
+  let body: string
+  let authorName: string
+  try {
+    body = validatePostBody(String(payload.body ?? ''), true)
+    authorName = safeDisplayName(String(payload.authorName ?? ''))
+  } catch {
+    return Response.json({ error: 'Check your caption and display name.' }, { status: 400 })
+  }
+  const pending = { Bucket: bucket, Key: prefix + payload.id }
+  const object = await s3.send(new GetObjectCommand(pending))
+  if (!object.Body || !object.ContentLength || object.ContentLength > MAX_IMAGE_BYTES) {
+    return Response.json({ error: 'Choose an image up to 4 MB.' }, { status: 400 })
+  }
+  const bytes = await object.Body.transformToByteArray()
+  const contentType = imageType(bytes)
+  if (!contentType) return Response.json({ error: 'Use a JPEG, PNG, WebP, or GIF image.' }, { status: 400 })
+  const imageKey = 'posts/' + randomUUID()
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: imageKey, Body: bytes, ContentType: contentType }))
+  const result = await client.from('posts').insert({ body, author_name: authorName, image_key: imageKey, image_content_type: contentType }).select('id').single()
+  if (result.error) {
+    // A transport failure can arrive after a committed insert. Only roll back definitive rejections.
+    if (result.status >= 400 && result.status < 500) {
+      await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: imageKey }))
+    }
+    return Response.json({ error: 'Could not save the post. Refresh the wall before retrying.' }, { status: result.status === 401 ? 401 : 502 })
+  }
+  await s3.send(new DeleteObjectCommand(pending)).catch(() => undefined)
+  return Response.json({ id: result.data.id }, { status: 201 })
 }
 
 function postId(request: Request) {
@@ -33,6 +86,10 @@ function postId(request: Request) {
 export async function POST(request: Request) {
   const auth = context(request)
   if (auth.error) return auth.error
+  if (request.headers.get('content-type')?.startsWith('application/json')) {
+    try { return await directUpload(request, auth) }
+    catch { return Response.json({ error: 'Image storage could not complete the upload. Please retry.' }, { status: 502 }) }
+  }
   const { client, s3, bucket } = auth
   try {
     const form = await request.formData()

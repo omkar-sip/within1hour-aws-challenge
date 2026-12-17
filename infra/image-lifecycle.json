@@ -1,0 +1,8 @@
+{
+  "Rules": [{
+    "ID": "ExpireUnpublishedImages",
+    "Status": "Enabled",
+    "Filter": { "Prefix": "pending/" },
+    "Expiration": { "Days": 1 }
+  }]
+}
