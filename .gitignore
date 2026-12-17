@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.amplify/
+.env
+.env.local
+.env.*.local
+.secrets/
+amplify.local.json
+*.tsbuildinfo
+.tools/
+.npm-cache/
+
+/amplify.local.json
