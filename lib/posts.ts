@@ -4,12 +4,14 @@ export type Post = {
   body: string
   author_name: string
   created_at: string
+  image_key: string | null
+  image_content_type: string | null
 }
 
-export function validatePostBody(value: string) {
+export function validatePostBody(value: string, allowEmpty = false) {
   const body = value.trim()
-  if (!body || body.length > 180 || /[\r\n]/.test(body)) {
-    throw new Error('Write one line between 1 and 180 characters.')
+  if ((!body && !allowEmpty) || body.length > 180 || /[\r\n]/.test(body)) {
+    throw new Error(allowEmpty ? 'Write at most 180 characters on one line.' : 'Write one line between 1 and 180 characters.')
   }
   return body
 }

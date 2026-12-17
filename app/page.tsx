@@ -1,9 +1,11 @@
 'use client'
 
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { backend } from '@/lib/backend'
+import { getAuthToken } from '@/lib/client-auth'
 import { formatDate, initials, safeDisplayName, validatePostBody, type Post } from '@/lib/posts'
 import { useWall, type View } from '@/store/wall'
+import { PostImage } from '@/components/PostImage'
 
 type WallUser = { id: string; name: string }
 
@@ -86,22 +88,58 @@ function AuthScreen({ onReady }: { onReady: (user: WallUser) => void }) {
 
 function Composer({ user, onPublish }: { user: WallUser; onPublish: () => Promise<void> }) {
   const [body, setBody] = useState('')
+  const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const previewUrl = useMemo(() => image ? URL.createObjectURL(image) : null, [image])
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
+
+  function chooseImage(file: File | undefined) {
+    setError('')
+    if (!file) { setImage(null); return }
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type) || file.size > 4 * 1024 * 1024 || file.size === 0) {
+      setImage(null)
+      setError('Choose a JPEG, PNG, WebP, or GIF image up to 4 MB.')
+      return
+    }
+    setImage(file)
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setBusy(true)
     try {
-      const clean = validatePostBody(body)
-      const { error: insertError } = await backend().from('posts').insert({ body: clean, author_name: safeDisplayName(user.name) })
-      if (insertError) throw insertError
+      const clean = validatePostBody(body, !!image)
+      if (image) {
+        const token = await getAuthToken()
+        const form = new FormData()
+        form.append('image', image)
+        form.append('body', clean)
+        form.append('authorName', safeDisplayName(user.name))
+        const response = await fetch('/api/images', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form })
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}))
+          throw new Error(result.error || 'Could not upload image. Please retry.')
+        }
+      } else {
+        const { error: insertError } = await backend().from('posts').insert({ body: clean, author_name: safeDisplayName(user.name) })
+        if (insertError) throw insertError
+      }
       setBody('')
+      setImage(null)
       await onPublish()
     } catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
-  return <form className="composer-card" onSubmit={submit}><div className="composer-head"><span className="avatar own-avatar">{initials(user.name)}</span><div><strong>What did you build?</strong><p>Share your work with everyone at Techfest.</p></div></div><textarea aria-label="Describe what you built" value={body} onChange={(e) => setBody(e.target.value)} placeholder="I built a…" maxLength={180} rows={3} required/><div className="composer-bottom"><span>{body.length} / 180 characters · one line</span><button className="primary-button" disabled={busy || !body.trim()}>{busy ? 'Publishing…' : 'Publish post'} <Icon name="arrow" size={17}/></button></div>{error && <p className="form-message" role="alert">{error}</p>}</form>
+  return <form className="composer-card" onSubmit={submit}>
+    <div className="composer-head"><span className="avatar own-avatar">{initials(user.name)}</span><div><strong>What did you build?</strong><p>Share a photo, a line about your work, or both.</p></div></div>
+    <textarea aria-label="Describe what you built" value={body} onChange={(e) => setBody(e.target.value)} placeholder="I built a…" maxLength={180} rows={3} required={!image}/>
+    <div className="image-attach-row"><label className="image-attach"><span aria-hidden="true">▧</span> Add an image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => { chooseImage(event.target.files?.[0]); event.target.value = '' }} disabled={busy}/></label><span>JPEG, PNG, WebP or GIF · up to 4 MB</span></div>
+    {previewUrl && <div className="image-preview"><img src={previewUrl} alt="Selected image preview"/><button type="button" onClick={() => setImage(null)} disabled={busy} aria-label="Remove selected image">Remove image</button></div>}
+    <div className="composer-bottom"><span>{body.length} / 180 characters · one line</span><button className="primary-button" disabled={busy || (!body.trim() && !image)}>{busy ? 'Publishing…' : 'Publish post'} <Icon name="arrow" size={17}/></button></div>
+    {error && <p className="form-message" role="alert">{error}</p>}
+  </form>
 }
 
 function PostCard({ post, mine, onChanged }: { post: Post; mine: boolean; onChanged: () => Promise<unknown> }) {
@@ -112,7 +150,7 @@ function PostCard({ post, mine, onChanged }: { post: Post; mine: boolean; onChan
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError('')
     try {
-      const { error: updateError } = await backend().from('posts').update({ body: validatePostBody(body) }).eq('id', post.id)
+      const { error: updateError } = await backend().from('posts').update({ body: validatePostBody(body, !!post.image_key) }).eq('id', post.id)
       if (updateError) throw updateError
       await onChanged(); setEditing(false)
     } catch (cause) { setError(errorText(cause)) }
@@ -122,12 +160,21 @@ function PostCard({ post, mine, onChanged }: { post: Post; mine: boolean; onChan
     if (!window.confirm('Delete this post? This cannot be undone.')) return
     setBusy(true); setError('')
     try {
-      const { error: deleteError } = await backend().from('posts').delete().eq('id', post.id)
-      if (deleteError) throw deleteError
+      if (post.image_key) {
+        const token = await getAuthToken()
+        const response = await fetch(`/api/images?id=${post.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}))
+          throw new Error(result.error || 'Could not delete post.')
+        }
+      } else {
+        const { error: deleteError } = await backend().from('posts').delete().eq('id', post.id)
+        if (deleteError) throw deleteError
+      }
       await onChanged()
     } catch (cause) { setError(errorText(cause)); setBusy(false) }
   }
-  return <article className="post-card"><div className="post-author"><span className="avatar">{initials(post.author_name)}</span><div><strong>{post.author_name}</strong><span>{formatDate(post.created_at)}</span></div>{mine && <span className="you-tag">YOU</span>}</div>{editing ? <form className="edit-form" onSubmit={save}><textarea aria-label="Edit post" value={body} onChange={(e) => setBody(e.target.value)} maxLength={180} rows={2} required/><div className="edit-actions"><span>{body.length} / 180</span><button type="button" className="quiet-button" onClick={() => { setEditing(false); setBody(post.body); setError('') }}>Cancel</button><button className="small-primary" disabled={busy}>Save changes</button></div></form> : <p className="post-body">{post.body}</p>}{mine && !editing && <div className="post-actions"><button type="button" onClick={() => setEditing(true)} disabled={busy}><Icon name="edit" size={15}/> Edit</button><button type="button" onClick={remove} disabled={busy}><Icon name="trash" size={15}/> Delete</button></div>}{error && <p className="form-message" role="alert">{error}</p>}</article>
+  return <article className="post-card"><div className="post-author"><span className="avatar">{initials(post.author_name)}</span><div><strong>{post.author_name}</strong><span>{formatDate(post.created_at)}</span></div>{mine && <span className="you-tag">YOU</span>}</div>{editing ? <form className="edit-form" onSubmit={save}><textarea aria-label="Edit post" value={body} onChange={(e) => setBody(e.target.value)} maxLength={180} rows={2} required={!post.image_key}/><div className="edit-actions"><span>{body.length} / 180</span><button type="button" className="quiet-button" onClick={() => { setEditing(false); setBody(post.body); setError('') }}>Cancel</button><button className="small-primary" disabled={busy}>Save changes</button></div></form> : <>{post.body && <p className="post-body">{post.body}</p>}<PostImage post={post}/></>}{mine && !editing && <div className="post-actions"><button type="button" onClick={() => setEditing(true)} disabled={busy}><Icon name="edit" size={15}/> Edit</button><button type="button" onClick={remove} disabled={busy}><Icon name="trash" size={15}/> Delete</button></div>}{error && <p className="form-message" role="alert">{error}</p>}</article>
 }
 
 const navItems: { id: View; label: string; icon: 'grid' | 'plus' | 'user' }[] = [
@@ -143,7 +190,7 @@ export default function Home() {
   const loadPosts = useCallback(async () => {
     setLoading(true); setError(null)
     try {
-      const { data, error: queryError } = await backend().from('posts').select('id, owner_id, body, author_name, created_at').order('created_at', { ascending: false }).order('id', { ascending: false })
+      const { data, error: queryError } = await backend().from('posts').select('id, owner_id, body, author_name, created_at, image_key, image_content_type').order('created_at', { ascending: false }).order('id', { ascending: false })
       if (queryError) throw queryError
       setPosts((data ?? []) as Post[])
       return true
@@ -190,7 +237,7 @@ export default function Home() {
   return <div className="app-shell"><aside className="sidebar"><Brand/><div className="side-caption">YOUR SPACE</div><nav aria-label="Main navigation">{navItems.map((item) => <button key={item.id} className={view === item.id ? 'nav-link active' : 'nav-link'} onClick={() => setView(item.id)}><Icon name={item.icon} size={19}/><span>{item.label}</span>{item.id === 'mine' && <span className="nav-count">{posts.filter((post) => post.owner_id === user.id).length}</span>}</button>)}</nav><div className="sidebar-footer"><div className="user-row"><span className="avatar own-avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>Techfest maker</span></div></div><button className="signout-button" onClick={signOut} disabled={signingOut}><Icon name="logout" size={17}/> Sign out</button></div></aside>
     <main className="main-column"><header className="mobile-header"><Brand/><button className="mobile-signout" onClick={signOut} disabled={signingOut} aria-label="Sign out"><Icon name="logout" size={20}/></button></header><div className="content"><div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> THE TECHFEST COMMUNITY</div><h1>{heading}</h1><p>{subtitle}</p></div><span className="heading-mark"><Icon name="spark" size={24}/></span></div>
       {error && <div className="notice error-notice" role="alert">{error}<button onClick={loadPosts}>Retry</button></div>}
-      {view === 'create' ? <><Composer user={user} onPublish={async () => { if (await loadPosts()) setView('wall'); else throw new Error('Post published, but the wall could not refresh. Please retry Refresh.') }}/><div className="tip-card"><span className="tip-icon"><Icon name="spark" size={18}/></span><div><strong>Keep it simple.</strong><p>One line is all it takes. Share the thing you made, big or small.</p></div></div></> : <><div className="feed-toolbar"><div><span className="live-dot"/><strong>{view === 'mine' ? 'YOUR POSTS' : 'LATEST POSTS'}</strong><span className="post-total">{visiblePosts.length}</span></div><button type="button" onClick={loadPosts} disabled={loading}><Icon name="refresh" size={16}/> Refresh</button></div>{loading && posts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>Loading the wall…</h2></div> : visiblePosts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>{view === 'mine' ? 'Nothing here yet.' : 'Be the first to post.'}</h2><p>{view === 'mine' ? 'Your next build deserves a spot here.' : 'The wall is ready for its first big idea.'}</p><button className="small-primary" onClick={() => setView('create')}>Create a post <Icon name="arrow" size={16}/></button></div> : <div className="post-list">{visiblePosts.map((post) => <PostCard key={post.id} post={post} mine={post.owner_id === user.id} onChanged={loadPosts}/>)}</div>}</>}
+      {view === 'create' ? <><Composer user={user} onPublish={async () => { if (await loadPosts()) setView('wall'); else throw new Error('Post published, but the wall could not refresh. Please retry Refresh.') }}/><div className="tip-card"><span className="tip-icon"><Icon name="spark" size={18}/></span><div><strong>Keep it simple.</strong><p>Add a photo of your build, a short caption, or both.</p></div></div></> : <><div className="feed-toolbar"><div><span className="live-dot"/><strong>{view === 'mine' ? 'YOUR POSTS' : 'LATEST POSTS'}</strong><span className="post-total">{visiblePosts.length}</span></div><button type="button" onClick={loadPosts} disabled={loading}><Icon name="refresh" size={16}/> Refresh</button></div>{loading && posts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>Loading the wall…</h2></div> : visiblePosts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>{view === 'mine' ? 'Nothing here yet.' : 'Be the first to post.'}</h2><p>{view === 'mine' ? 'Your next build deserves a spot here.' : 'The wall is ready for its first big idea.'}</p><button className="small-primary" onClick={() => setView('create')}>Create a post <Icon name="arrow" size={16}/></button></div> : <div className="post-list">{visiblePosts.map((post) => <PostCard key={post.id} post={post} mine={post.owner_id === user.id} onChanged={loadPosts}/>)}</div>}</>}
       <footer className="content-footer">MADE FOR THE MAKERS · TECHFEST 2026</footer></div></main>
     <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.map((item) => <button key={item.id} className={view === item.id ? 'active' : ''} onClick={() => setView(item.id)}><Icon name={item.icon} size={21}/><span>{item.label}</span></button>)}</nav></div>
 }
