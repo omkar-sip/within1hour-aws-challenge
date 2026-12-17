@@ -174,17 +174,31 @@ function PostCard({ post, mine, onChanged }: { post: Post; mine: boolean; onChan
       await onChanged()
     } catch (cause) { setError(errorText(cause)); setBusy(false) }
   }
-  return <article className="post-card"><div className="post-author"><span className="avatar">{initials(post.author_name)}</span><div><strong>{post.author_name}</strong><span>{formatDate(post.created_at)}</span></div>{mine && <span className="you-tag">YOU</span>}</div>{editing ? <form className="edit-form" onSubmit={save}><textarea aria-label="Edit post" value={body} onChange={(e) => setBody(e.target.value)} maxLength={180} rows={2} required={!post.image_key}/><div className="edit-actions"><span>{body.length} / 180</span><button type="button" className="quiet-button" onClick={() => { setEditing(false); setBody(post.body); setError('') }}>Cancel</button><button className="small-primary" disabled={busy}>Save changes</button></div></form> : <>{post.body && <p className="post-body">{post.body}</p>}<PostImage post={post}/></>}{mine && !editing && <div className="post-actions"><button type="button" onClick={() => setEditing(true)} disabled={busy}><Icon name="edit" size={15}/> Edit</button><button type="button" onClick={remove} disabled={busy}><Icon name="trash" size={15}/> Delete</button></div>}{error && <p className="form-message" role="alert">{error}</p>}</article>
+  return <article className={`post-card ${post.image_key ? "image-post" : "note-post"}`}><div className="post-author"><span className="avatar">{initials(post.author_name)}</span><div><strong>{post.author_name}</strong><span>{formatDate(post.created_at)}</span></div>{mine && <span className="you-tag">YOU</span>}</div>{editing ? <form className="edit-form" onSubmit={save}><textarea aria-label="Edit post" value={body} onChange={(e) => setBody(e.target.value)} maxLength={180} rows={2} required={!post.image_key}/><div className="edit-actions"><span>{body.length} / 180</span><button type="button" className="quiet-button" onClick={() => { setEditing(false); setBody(post.body); setError('') }}>Cancel</button><button className="small-primary" disabled={busy}>Save changes</button></div></form> : <>{post.body && <p className="post-body">{post.body}</p>}<PostImage post={post}/></>}{mine && !editing && <div className="post-actions"><button type="button" onClick={() => setEditing(true)} disabled={busy}><Icon name="edit" size={15}/> Edit</button><button type="button" onClick={remove} disabled={busy}><Icon name="trash" size={15}/> Delete</button></div>}{error && <p className="form-message" role="alert">{error}</p>}</article>
 }
 
 const navItems: { id: View; label: string; icon: 'grid' | 'plus' | 'user' }[] = [
   { id: 'wall', label: 'Wall', icon: 'grid' }, { id: 'create', label: 'Create', icon: 'plus' }, { id: 'mine', label: 'My Posts', icon: 'user' },
 ]
 
+type FeedFilter = 'wall' | 'pics' | 'notes'
+
+function FeedFilters({ active, onChange }: { active: FeedFilter; onChange: (filter: FeedFilter) => void }) {
+  const filters: { id: FeedFilter; label: string }[] = [
+    { id: 'wall', label: 'Wall' },
+    { id: 'pics', label: 'Pics' },
+    { id: 'notes', label: 'Notes' },
+  ]
+  return <nav className="feed-filters" aria-label="Filter posts">
+    {filters.map((filter) => <button key={filter.id} type="button" className={active === filter.id ? 'active' : ''} aria-pressed={active === filter.id} onClick={() => onChange(filter.id)}>{filter.label}</button>)}
+  </nav>
+}
+
 export default function Home() {
   const [user, setUser] = useState<WallUser | null>(null)
   const [checking, setChecking] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
+  const [feedFilter, setFeedFilter] = useState<FeedFilter>('wall')
   const { posts, view, loading, error, setPosts, setView, setLoading, setError, clear } = useWall()
 
   const loadPosts = useCallback(async () => {
@@ -230,14 +244,14 @@ export default function Home() {
   if (checking) return <div className="splash"><Brand/><p>Opening the wall…</p></div>
   if (!user) return <><AuthScreen onReady={setUser}/>{error && <div className="global-error" role="alert">{error}</div>}</>
 
-  const visiblePosts = view === 'mine' ? posts.filter((post) => post.owner_id === user.id) : posts
+  const visiblePosts = view === 'mine' ? posts.filter((post) => post.owner_id === user.id) : posts.filter((post) => feedFilter === 'wall' || (feedFilter === 'pics' ? !!post.image_key : !post.image_key))
   const heading = view === 'mine' ? 'Your creations.' : view === 'create' ? 'Share your build.' : 'The wall.'
   const subtitle = view === 'mine' ? 'Everything you’ve shared with the community.' : view === 'create' ? 'Give your idea a place on the wall.' : 'The best things start with someone making something.'
 
   return <div className="app-shell"><aside className="sidebar"><Brand/><div className="side-caption">YOUR SPACE</div><nav aria-label="Main navigation">{navItems.map((item) => <button key={item.id} className={view === item.id ? 'nav-link active' : 'nav-link'} onClick={() => setView(item.id)}><Icon name={item.icon} size={19}/><span>{item.label}</span>{item.id === 'mine' && <span className="nav-count">{posts.filter((post) => post.owner_id === user.id).length}</span>}</button>)}</nav><div className="sidebar-footer"><div className="user-row"><span className="avatar own-avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>Techfest maker</span></div></div><button className="signout-button" onClick={signOut} disabled={signingOut}><Icon name="logout" size={17}/> Sign out</button></div></aside>
     <main className="main-column"><header className="mobile-header"><Brand/><button className="mobile-signout" onClick={signOut} disabled={signingOut} aria-label="Sign out"><Icon name="logout" size={20}/></button></header><div className="content"><div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> THE TECHFEST COMMUNITY</div><h1>{heading}</h1><p>{subtitle}</p></div><span className="heading-mark"><Icon name="spark" size={24}/></span></div>
       {error && <div className="notice error-notice" role="alert">{error}<button onClick={loadPosts}>Retry</button></div>}
-      {view === 'create' ? <><Composer user={user} onPublish={async () => { if (await loadPosts()) setView('wall'); else throw new Error('Post published, but the wall could not refresh. Please retry Refresh.') }}/><div className="tip-card"><span className="tip-icon"><Icon name="spark" size={18}/></span><div><strong>Keep it simple.</strong><p>Add a photo of your build, a short caption, or both.</p></div></div></> : <><div className="feed-toolbar"><div><span className="live-dot"/><strong>{view === 'mine' ? 'YOUR POSTS' : 'LATEST POSTS'}</strong><span className="post-total">{visiblePosts.length}</span></div><button type="button" onClick={loadPosts} disabled={loading}><Icon name="refresh" size={16}/> Refresh</button></div>{loading && posts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>Loading the wall…</h2></div> : visiblePosts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>{view === 'mine' ? 'Nothing here yet.' : 'Be the first to post.'}</h2><p>{view === 'mine' ? 'Your next build deserves a spot here.' : 'The wall is ready for its first big idea.'}</p><button className="small-primary" onClick={() => setView('create')}>Create a post <Icon name="arrow" size={16}/></button></div> : <div className="post-list">{visiblePosts.map((post) => <PostCard key={post.id} post={post} mine={post.owner_id === user.id} onChanged={loadPosts}/>)}</div>}</>}
+      {view === 'create' ? <><Composer user={user} onPublish={async () => { if (await loadPosts()) { setFeedFilter('wall'); setView('wall') } else throw new Error('Post published, but the wall could not refresh. Please retry Refresh.') }}/><div className="tip-card"><span className="tip-icon"><Icon name="spark" size={18}/></span><div><strong>Keep it simple.</strong><p>Add a photo of your build, a short caption, or both.</p></div></div></> : <>{view === "wall" && <FeedFilters active={feedFilter} onChange={setFeedFilter}/>}<div className="feed-toolbar"><div><span className="live-dot"/><strong>{view === 'mine' ? 'YOUR POSTS' : 'LATEST POSTS'}</strong><span className="post-total">{visiblePosts.length}</span></div><button type="button" onClick={loadPosts} disabled={loading}><Icon name="refresh" size={16}/> Refresh</button></div>{loading && posts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>Loading the wall…</h2></div> : visiblePosts.length === 0 ? <div className="empty-state"><span className="empty-symbol">✳</span><h2>{view === 'mine' ? 'Nothing here yet.' : 'Be the first to post.'}</h2><p>{view === 'mine' ? 'Your next build deserves a spot here.' : 'The wall is ready for its first big idea.'}</p><button className="small-primary" onClick={() => setView('create')}>Create a post <Icon name="arrow" size={16}/></button></div> : <div className="post-list">{visiblePosts.map((post) => <PostCard key={post.id} post={post} mine={post.owner_id === user.id} onChanged={loadPosts}/>)}</div>}</>}
       <footer className="content-footer">MADE FOR THE MAKERS · TECHFEST 2026</footer></div></main>
     <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.map((item) => <button key={item.id} className={view === item.id ? 'active' : ''} onClick={() => setView(item.id)}><Icon name={item.icon} size={21}/><span>{item.label}</span></button>)}</nav></div>
 }

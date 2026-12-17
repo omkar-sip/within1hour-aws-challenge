@@ -5,7 +5,7 @@ A mobile-first social wall for Techfest attendees. People sign up with email and
 ## Status
 
 - **Live preview:** https://preview-azh7--techfest-swag-wall-p5adb6.amplify.app
-- Amplify deployment `1tg8isf9ci` succeeded in `ap-southeast-2`, with both migrations applied, backend ready, and site HTTP 200. The preceding image deployment `j879qq50oc` applied the image migration.
+- The latest preview deployment succeeded in `ap-southeast-2`, with both migrations applied, backend ready, and site HTTP 200. The wall now has a responsive photo and note grid, with Wall, Pics, and Notes filters.
 - TypeScript and the Next.js production build pass. A live two-account test confirmed image upload/read/delete and that a second account's direct update/delete requests leave the owner's post unchanged. The disposable post and accounts were removed.
 - Local backend and Amplify's security lint remain unverified because Docker is unreachable. See [TODO.md](TODO.md) for exact progress.
 
