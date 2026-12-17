@@ -4,9 +4,10 @@ A mobile-first social wall for Techfest attendees. People sign up with email and
 
 ## Status
 
-- Next.js production build and TypeScript check pass.
-- Amplify initialization and the official Next.js adapter build pass. Local backend, migration, two-account authorization checks, and live deployment remain unverified because Docker is not running and AWS credentials are not configured here. No live URL has been created.
-- See [TODO.md](TODO.md) for exact progress and blockers.
+- **Live preview:** https://preview-azh7--techfest-swag-wall-p5adb6.amplify.app
+- Amplify deployment `0906micuql` succeeded in `ap-southeast-2`, applied the posts migration, reported the backend ready, and confirmed the site returns HTTP 200.
+- TypeScript, Next.js production build, and the official Amplify adapter build pass.
+- Local backend and two-account authorization checks remain unverified because Docker is unreachable. Amplify's security lint did not run for the same reason. See [TODO.md](TODO.md) for exact progress.
 
 ## Requirements
 
@@ -41,11 +42,11 @@ Manual local and live checks, using two separate accounts A and B:
 4. Confirm B can manage B's own posts; anonymous writes fail; blank, over-180-character, and multiline values fail at the database; logout clears the wall.
 5. Check mobile navigation, empty/loading/error states, and the deployed URL after deployment.
 
-These two-account checks have **not** passed yet; they require the local backend or a deployed environment.
+These two-account checks have **not** passed yet. A deployed environment is available for them now.
 
 ## Deploy
 
-Authenticate the AWS CLI using an authorized profile, then run `aws amplifygen3 deploy --env preview` from this folder. The CLI will create or update the preview environment and print a real URL. Test that URL with A and B before sharing it. The `amplify.jsonc` build uses the official Next.js adapter.
+The `techfest` AWS CLI profile is authenticated for the project's selected Region, `ap-southeast-2`. To update the preview, run `aws amplifygen3 deploy --env preview --profile techfest --region ap-southeast-2` from this folder. The `amplify.jsonc` build uses the official Next.js adapter. Test the URL with A and B before treating authorization as verified.
 
 Stop the local backend with `aws amplifygen3 local stop`. Do not use `local destroy` unless its local data can be deleted. Cloud deletion is permanent and should wait until after judging and explicit approval, as the PRD states.
 
